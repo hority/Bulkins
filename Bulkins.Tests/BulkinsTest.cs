@@ -1,88 +1,68 @@
-﻿using System;
-using System.Data;
-using Microsoft.VisualStudio.TestTools.UnitTesting;
+using System;
 using System.Data.SqlClient;
-using Bulkins;
 using System.IO;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace Bulkins.Tests
 {
     [TestClass]
     public class BulkinsTest
     {
-        private string _connectionString;
-
-        [TestInitialize]
-        public void Init()
-        {
-            _connectionString = File.ReadAllText("ConnectionString.txt");
-            using (var conn = new SqlConnection(_connectionString))
-            {
-                conn.Open();
-                using (var cmd = conn.CreateCommand())
-                {
-                    cmd.CommandText = "INSERT INTO DESTINATION_TABLE (FIELD1,FIELD2) VALUES ('1','VALUE1')";
-                    cmd.ExecuteNonQuery();
-                }
-            }
-        }
-
-        [TestCleanup]
-        public void Cleanup()
-        {
-            using (var conn = new SqlConnection(_connectionString))
-            {
-                conn.Open();
-                using (var cmd = conn.CreateCommand())
-                {
-                    cmd.CommandText = "TRUNCATE TABLE DESTINATION_TABLE";
-                    cmd.ExecuteNonQuery();
-                }
-            }
-        }
-        
         [TestMethod]
-        public void BulkInsertWorks()
+        public void BulkInsertReadsQuotedValues()
         {
-            using (var conn = new SqlConnection(_connectionString))
+            WithSqlServer((connection, transaction, path) =>
             {
-                conn.Open();
-                try
-                {
-                    var bulkins = new BulkInsertOperation();
-                    bulkins.From("SourceFileTest.txt").To("DESTINATION_TABLE");
-                    conn.ExecuteBulkInsert(bulkins);
-                }
-                catch(Exception ex)
-                {
-                    Assert.Fail("Fail:(0){1}", ex.GetType(), ex.Message);
-                }
-            }
-
-            Assert.IsTrue(true);
+                File.WriteAllText(path, "Id,Label\r\n1,\"a,\"\"b\"\"\"\r\n");
+                connection.ExecuteBulkInsert(new BulkInsertOperation().From(path).To("#BulkinsTest"), transaction);
+                using (var cmd = new SqlCommand("SELECT Label FROM #BulkinsTest WHERE Id = 1", connection, transaction))
+                    Assert.AreEqual("a,\"b\"", cmd.ExecuteScalar());
+            });
         }
 
         [TestMethod]
-        public void ExportToWorks()
+        public void ExportDoublesQuotesAndDoesNotLeaveAnEmptyTrailingColumn()
         {
-            using (var conn = new SqlConnection(_connectionString))
+            WithSqlServer((connection, transaction, path) =>
             {
-                conn.Open();
-                using (var cmd = conn.CreateCommand())
+                using (var cmd = new SqlCommand("SELECT CAST(1 AS int) AS Id, N'a,\"b\"' AS Label", connection, transaction))
+                    cmd.ExportTo(new Bulkins.FileInfo(path, true, "||"));
+
+                CollectionAssert.AreEqual(
+                    new[] { "\"Id\"||\"Label\"", "\"1\"||\"a,\"\"b\"\"\"" },
+                    File.ReadAllLines(path));
+            });
+        }
+
+        private static void WithSqlServer(Action<SqlConnection, SqlTransaction, string> run)
+        {
+            var connectionString = Environment.GetEnvironmentVariable("BULKINS_TEST_CONNECTION_STRING");
+            if (string.IsNullOrWhiteSpace(connectionString))
+            {
+                Assert.Inconclusive("Set BULKINS_TEST_CONNECTION_STRING to an isolated SQL Server test database.");
+                return;
+            }
+
+            var path = Path.GetTempFileName();
+            try
+            {
+                using (var connection = new SqlConnection(connectionString))
                 {
-                    cmd.CommandText = @"SELECT * FROM DESTINATION_TABLE";
-                    try
+                    connection.Open();
+                    using (var transaction = connection.BeginTransaction())
                     {
-                        cmd.ExportTo("Result.csv");
-                    }
-                    catch (Exception ex)
-                    {
-                        Assert.Fail("Fail:(0){1}", ex.GetType(), ex.Message);
+                        using (var cmd = new SqlCommand(
+                            "CREATE TABLE #BulkinsTest (Id int NOT NULL, Label nvarchar(100) NOT NULL)", connection, transaction))
+                            cmd.ExecuteNonQuery();
+                        run(connection, transaction, path);
+                        transaction.Rollback();
                     }
                 }
             }
-
-            Assert.IsTrue(true);
+            finally
+            {
+                File.Delete(path);
+            }
         }
     }
 }

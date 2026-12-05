@@ -59,7 +59,7 @@ namespace Bulkins
                     }
                     if(sb.Length > 0)
                     {
-                        sb.Remove(sb.Length - 1, 1);
+                        sb.Remove(sb.Length - fileInfo.Delimiter.Length, fileInfo.Delimiter.Length);
                     }
                     sw.Write(sb.AppendLine().ToString());
                 }
@@ -73,7 +73,7 @@ namespace Bulkins
                     }
                     if (sb.Length > 0)
                     {
-                        sb.Remove(sb.Length - 1, 1);
+                        sb.Remove(sb.Length - fileInfo.Delimiter.Length, fileInfo.Delimiter.Length);
                     }
                     sw.Write(sb.AppendLine().ToString());
                 }
@@ -96,7 +96,7 @@ namespace Bulkins
                     ret = fieldValue.ToString();
                 }
             }
-            return $"\"{ret.Replace("\"", "\\\"")}\"";
+            return "\"" + ret.Replace("\"", "\"\"") + "\"";
         }
 
         /// <summary>
@@ -109,28 +109,41 @@ namespace Bulkins
         {
             var dt = new DataTable();
 
-            var parser = new TextFieldParser(fileInfo.Path);
-            parser.SetDelimiters(new[] { fileInfo.Delimiter });
-            parser.HasFieldsEnclosedInQuotes = true;
-
-            if (!parser.EndOfData)
+            using (var parser = new TextFieldParser(fileInfo.Path))
             {
-                var fields = parser.ReadFields();
+                parser.SetDelimiters(new[] { fileInfo.Delimiter });
+                parser.HasFieldsEnclosedInQuotes = true;
 
-                if (fileInfo.HasHeader)
+                if (!parser.EndOfData)
                 {
-                    for (var i = 0; i < fields.Length; i++)
+                    var fields = parser.ReadFields();
+
+                    if (fileInfo.HasHeader)
                     {
-                        dt.Columns.Add(new DataColumn(fields[i]));
+                        for (var i = 0; i < fields.Length; i++)
+                        {
+                            dt.Columns.Add(new DataColumn(fields[i]));
+                        }
+                    }
+                    else
+                    {
+                        for (var i = 0; i < fields.Length; i++)
+                        {
+                            dt.Columns.Add(new DataColumn());
+                        }
+
+                        var row = dt.NewRow();
+                        for (var i = 0; i < dt.Columns.Count; i++)
+                        {
+                            row[i] = fields[i];
+                        }
+                        dt.Rows.Add(row);
                     }
                 }
-                else
-                {
-                    for (var i = 0; i < fields.Length; i++)
-                    {
-                        dt.Columns.Add(new DataColumn());
-                    }
 
+                while (!parser.EndOfData)
+                {
+                    var fields = parser.ReadFields();
                     var row = dt.NewRow();
                     for (var i = 0; i < dt.Columns.Count; i++)
                     {
@@ -138,17 +151,6 @@ namespace Bulkins
                     }
                     dt.Rows.Add(row);
                 }
-            }
-
-            while (!parser.EndOfData)
-            {
-                var fields = parser.ReadFields();
-                var row = dt.NewRow();
-                for (var i = 0; i < dt.Columns.Count; i++)
-                {
-                    row[i] = fields[i];
-                }
-                dt.Rows.Add(row);
             }
 
             return dt;
